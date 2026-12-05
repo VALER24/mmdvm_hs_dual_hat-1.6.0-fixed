@@ -198,5 +198,6 @@ if ! systemctl start mmdvmhost 2>/dev/null; then
 fi
 
 echo "Done. Within a few seconds the MMDVMHost log should show:"
-echo "  Debug: SR: self-recovery v2 active, last reset: reset pin"
-echo "  Debug: SR: delay_us(1000) on this MCU takes us <number>"
+echo "  Debug: SR: self-recovery v3 active, last reset: reset pin"
+echo "  Debug: SR: delay_us(1000) on this MCU takes us <about 1000>"
+echo "  Debug: SR: exact delays on; the original busy loop for 1000 us takes us <number>"

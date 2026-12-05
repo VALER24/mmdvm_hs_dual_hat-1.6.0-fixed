@@ -1,4 +1,4 @@
-MMDVM_HS_Dual_Hat firmware with self-recovery, v2
+MMDVM_HS_Dual_Hat firmware with self-recovery, v3
 =================================================
 
 The failure it targets (duplex DMR, many units, same as MMDVM_HS GitHub
@@ -9,22 +9,31 @@ restart stops the transmitter, reprograms both ADF7021 radio chips and starts
 a fresh TX bit stream. This firmware does the same thing on-board as soon as
 there is evidence the transmitter has gone bad.
 
-Built from upstream MMDVM_HS master (183a03f, Nov 2026) plus two patches
-(0001, 0002). The version string ends in "GitID #75950c0".
+Built from upstream MMDVM_HS master (183a03f, Nov 2026) plus three patches
+(0001-0003). The version string ends in "GitID #46aacd5".
+
+New in v3: exact delays. On the Hamspot's clone MCU the firmware's
+busy-wait delays run a third short (delay_us(1000) measured 666 us), and
+that includes the 26 us timing that switches the TX chip back to receive
+at the end of every transmission. v3 times every delay on the CPU's own
+clock counter, so it is exact on clones and unchanged on genuine STM32s.
+If this is the root cause, the "transmitter restarted" lines should stop
+appearing. Everything from v2 is still there as a safety net.
 
 
 Files
 -----
 Pick the TCXO your modem reports ("14.7456MHz" or "12.2880MHz"):
 
-  mmdvm_hs_dual_hat_fw-SR2-14.7456MHz.bin        recommended
-  mmdvm_hs_dual_hat_fw-SR2-12.288MHz.bin
-  mmdvm_hs_dual_hat_fw-SR2-noWDT-*.bin           same, without the hardware
+  mmdvm_hs_dual_hat_fw-SR3-14.7456MHz.bin        recommended
+  mmdvm_hs_dual_hat_fw-SR3-12.288MHz.bin
+  mmdvm_hs_dual_hat_fw-SR2-14.7456MHz.bin        v2 (loop delays), for A/B comparison
+  mmdvm_hs_dual_hat_fw-SR3-noWDT-*.bin           same, without the hardware
                                                  watchdog (for clone MCUs whose
                                                  watchdog misbehaves, see below)
   mmdvm_hs_dual_hat_fw-stock-*.bin               same source, no patches (rollback)
 
-Flash:   sudo ./flash_dual_hat.sh mmdvm_hs_dual_hat_fw-SR2-14.7456MHz.bin
+Flash:   sudo ./flash_dual_hat.sh mmdvm_hs_dual_hat_fw-SR3-14.7456MHz.bin
 Undo:    sudo ./flash_dual_hat.sh mmdvm_hs_dual_hat_fw-stock-14.7456MHz.bin
 
 WPSD's modem firmware updater would replace this with its own build, so don't
@@ -65,12 +74,13 @@ MMDVMCal / calibration modes are left completely alone.
 Log lines (MMDVMHost log, shown even with Debug=0)
 ---------------------------------------------------
 Once per modem boot:
-  Debug: SR: self-recovery v2 active, last reset: power on | reset pin |
+  Debug: SR: self-recovery v3 active, last reset: power on | reset pin |
              WATCHDOG (modem had hung) | SELF-RECOVERY restart
   Debug: SR: delay_us(1000) on this MCU takes us N
-       ~1000 = timing matches a genuine STM32. Well below 1000 (e.g. ~500)
-       means the clone MCU runs the firmware's busy-wait delays fast, which
-       also shortens the ADF7021 timing delays. Please send me this number.
+       Should be ~1000 with v3 (exact delays working).
+  Debug: SR: exact delays on; the original busy loop for 1000 us takes us M
+       How fast this MCU runs the stock firmware's delay loop. ~1000 on a
+       genuine STM32; 666 on the Hamspot's clone MCU.
 
 When something is fixed:
   Debug: SR: radio keeps sending wake-ups while we transmit (it can't decode us), transmitter restarted, fixes N
@@ -99,17 +109,18 @@ Tuning (Config.h / configs/MMDVM_HS_Dual_Hat-SR.h)
   ENABLE_SELF_RECOVERY          everything above except 7
   SR_IDLE_REFRESH_MINUTES 5     0 turns 5 off
   SR_TX_REFRESH_MINUTES 10      0 turns 3 off
+  SR_EXACT_DELAYS               v3 exact delays
   ENABLE_HW_WATCHDOG            7
   More in SelfRecovery.cpp (SR_TX_SETTLE_MS, SR_WAKEUP_COUNT, SR_STALL_MS, ...)
 
-With ENABLE_SELF_RECOVERY and ENABLE_HW_WATCHDOG off, the build is identical
-to stock.
+With ENABLE_SELF_RECOVERY, SR_EXACT_DELAYS and ENABLE_HW_WATCHDOG off, the
+build is identical to stock.
 
 
 Rebuild
 -------
   git clone https://github.com/juribeparada/MMDVM_HS && cd MMDVM_HS
-  git checkout 183a03f && git am /path/to/0001-*.patch /path/to/0002-*.patch
+  git checkout 183a03f && git am /path/to/000*.patch
   git submodule update --init
   cp configs/MMDVM_HS_Dual_Hat-SR.h Config.h && make
   -> bin/mmdvm_f1.bin
