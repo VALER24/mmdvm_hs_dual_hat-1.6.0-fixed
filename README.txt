@@ -1,73 +1,56 @@
-MMDVM_HS_Dual_Hat firmware with self-recovery, v4
+MMDVM_HS_Dual_Hat firmware with self-recovery, v5
 =================================================
 
-v3's exact delays did not stop the "radio can't decode the hotspot" failure
-(it came back after 3h20m), so v4 is about finding out what the bad state
-actually is. The fixes from v2/v3 are all still there.
+What v4's snapshots showed
+--------------------------
+Two failures on the test unit (Dec 5, 4:55 pm and 8:26 pm):
+  - The firmware's own state was correct both times: same TX frequency word,
+    DMR mode, no CW ID, no POCSAG, no bit slips, MMDVMHost polling normally.
+  - Restarting the transmission (step 1) never helped.
+  - 4:55 pm: rewriting the TX chip's registers (step 2) fixed it.
+  - 8:26 pm: the rewrite didn't help, only a chip reset (step 3) did. ifConf
+    writes the same registers either way, so something it never rewrites
+    was wrong.
+Conclusion: the ADF7021 TX chip's register contents get corrupted while the
+hotspot runs, sometimes in a register the firmware only sets at power-up.
 
-Built from upstream MMDVM_HS master (183a03f) plus patches 0001-0004.
-Version string ends in "GitID #b2e8181".
+New in v5
+---------
+  SR_SAFE_SPI        Register writes to the ADF7021s use ~1 us per half bit
+                     instead of ~40 ns (three NOPs), so data and clock settle
+                     long before every edge. The chip doesn't mind slow writes.
+                     The bit interrupt's latch pulses are untouched.
+  SR_TX_END_REFRESH  Duplex: reset and reprogram both chips at the end of
+                     every transmission (~11 ms, while nothing is on the air),
+                     like the multi-mode scanner already does constantly. A
+                     corrupted chip can't carry over into the next transmission.
+  Long-TX refresh    every 2 minutes instead of 10 (production builds).
 
+Everything from v2-v4 is still in.
 
 Files
 -----
-  mmdvm_hs_dual_hat_fw-SR4-diag-14.7456MHz.bin   for your test unit now
-  mmdvm_hs_dual_hat_fw-SR4-14.7456MHz.bin        production (same fixes as v3, plus snapshots)
-  mmdvm_hs_dual_hat_fw-SR4-12.288MHz.bin         production, 12.288 MHz TCXO
-  mmdvm_hs_dual_hat_fw-SR3-14.7456MHz.bin        previous version
+  mmdvm_hs_dual_hat_fw-SR5-diag-14.7456MHz.bin   test unit: v4 diagnostics + SR_SAFE_SPI only.
+                                                 A clean test of whether the write timing is the
+                                                 cause. Compare with v4: 2 failures in ~3.75 h.
+  mmdvm_hs_dual_hat_fw-SR5-14.7456MHz.bin        production: SR_SAFE_SPI + SR_TX_END_REFRESH
+  mmdvm_hs_dual_hat_fw-SR5-12.288MHz.bin         production, 12.288 MHz TCXO
+  mmdvm_hs_dual_hat_fw-SR4-diag-14.7456MHz.bin   previous diagnostic build
   mmdvm_hs_dual_hat_fw-stock-14.7456MHz.bin      rollback
 
-Flash:   sudo ./flash_dual_hat.sh mmdvm_hs_dual_hat_fw-SR4-diag-14.7456MHz.bin
+Flash:   sudo ./flash_dual_hat.sh mmdvm_hs_dual_hat_fw-SR5-diag-14.7456MHz.bin
 
+After a day, send:
+  grep -h "SR:" /var/log/pi-star/MMDVM-*.log | tail -60
 
-What's new
-----------
-All v4 builds:
-  - Every fix logs a snapshot of the transmit path first:
-      SR: fault R0=5C2A3B10 f=438800 m=2 p=2 c=2 k=14 tx=1 on=3 d=1,0 n=57 pg=0 cw=0 up=200
-  - When the radio's voice arrives after a fix:
-      SR: confirmed, the radio is hearing us again after step N
+Reading the result (diagnostic build)
+-------------------------------------
+  No "SR: fault" lines over a full day of normal use: the write timing was
+  the cause, and the production build adds the TX-end refresh on top.
+  Faults still appearing: the corruption comes from somewhere else (RF from
+  the TX getting into the control lines, supply noise, the board itself).
+  Production's TX-end refresh still limits each one to a single transmission,
+  and the next things to try are slower pin edges or a scope on SLE/SCLK.
 
-Diagnostic build only:
-  - The fix goes in three steps, smallest first, so the log shows which part
-    of the transmit path was bad:
-      step 1  TX restart only (new bit stream and burst framing)
-      step 2  every ADF7021 register rewritten, no chip reset
-      step 3  chip reset and full reprogram (what v2/v3 did straight away)
-    Each step needs fresh evidence (the radio's wake-ups), so you may need to
-    key up two or three times before it connects. A full modem restart still
-    follows if step 3 doesn't work.
-  - A status snapshot every 15 minutes.
-  - Tripwires, logged the moment they happen:
-      SR: R0 changed ...                 TX frequency word in RAM changed
-      SR: set up for CW ID ...           chips reconfigured for CW ID
-      SR: set up for POCSAG ...          chips reconfigured for a page
-      SR: DMR TX ON CW/POCSAG SETUP ...  DMR going out while they still are
-
-
-Reading a snapshot
-------------------
-  R0     TX frequency word the firmware loads into the TX chip (hex)
-  f      TX frequency, kHz
-  m      modem state       0 idle, 1 D-Star, 2 DMR, 3 YSF, 4 P25, 5 NXDN,
-  p      last DV mode        6 POCSAG, 7 M17, 97 CW ID
-  c      mode the chips were last set up for (same numbers)
-  k      chip set-ups since power on
-  tx/on  transmitting, and for how many seconds
-  d      DMR TX state, bytes pending
-  n      transmissions since power on
-  pg/cw  POCSAG page / CW ID in progress
-  up     minutes since MMDVMHost configured the modem
-
-
-After a failure, send me
-------------------------
-  grep -h "SR:" /var/log/pi-star/MMDVM-*.log | tail -40
-
-
-Rebuild
--------
-  git clone https://github.com/juribeparada/MMDVM_HS && cd MMDVM_HS
-  git checkout 183a03f && git am /path/to/000*.patch
-  git submodule update --init
-  cp configs/MMDVM_HS_Dual_Hat-SR-diag.h Config.h && make
+Snapshot fields, tunables and rebuild steps: see the v4 README; nothing
+changed there. Rebuild with patches 0001-0005 on upstream 183a03f.
